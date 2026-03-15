@@ -10,6 +10,12 @@ import { hardwareMonitor } from './tools/hardware_monitor.js';
 import * as driverScanner from './tools/driver_scanner.js';
 import * as wmiQuery from './tools/wmi_query.js';
 import * as usageGuide from './tools/usage_guide_and_administrator_check.js';
+import { getHardwareSummary } from './tools/hardware_summary.js';
+import { getDiskHealth } from './tools/disk_health.js';
+import { getNetworkStatus } from './tools/network_status.js';
+import { getWindowsUpdates } from './tools/windows_updates.js';
+import { getPendingReboot } from './tools/pending_reboot.js';
+import { getNetworkDiagnostics } from './tools/network_diagnostics.js';
 class WindowsDiagnosticsServer {
     server;
     constructor() {
@@ -35,7 +41,7 @@ class WindowsDiagnosticsServer {
                 tools: [
                     {
                         name: 'get_system_diagnostics',
-                        description: 'Get comprehensive Windows system diagnostics including crashes, reboots, and system health',
+                        description: 'Analyze Windows Event Log for crashes, BSODs, unexpected shutdowns, application failures, driver errors, and hardware faults. Use when a client reports instability, random reboots, or blue screens. Output includes counts of each event type and a timeline. Run with daysBack=7 for recent issues or daysBack=30 for pattern analysis. Distinguishes clean shutdowns (Event ID 1074 — user or software initiated) from dirty/unexpected shutdowns (Event ID 6008 — power loss, crash, or kernel panic).',
                         inputSchema: {
                             type: 'object',
                             properties: {
@@ -90,7 +96,7 @@ class WindowsDiagnosticsServer {
                     },
                     {
                         name: 'analyze_system_stability',
-                        description: 'Analyze system stability and provide recommendations',
+                        description: 'Score overall Windows stability 0–100 by counting BSODs (−20 each), unexpected shutdowns (−10 each), application crashes, and hardware errors. Use after get_system_diagnostics to generate an actionable summary for the client. Scoring: Excellent (90+) = no action needed; Good (75–89) = apply updates; Fair (50–74) = monitor and investigate; Poor (<50) = urgent driver or hardware investigation needed. Returns specific recommended commands (sfc /scannow, DISM, driver update steps).',
                         inputSchema: {
                             type: 'object',
                             properties: {
@@ -123,7 +129,7 @@ class WindowsDiagnosticsServer {
                     },
                     {
                         name: 'analyze_startup_programs',
-                        description: 'Analyze startup programs for suspicious entries',
+                        description: 'Enumerate all programs configured to launch at Windows startup (registry Run/RunOnce keys, startup folders, and Task Scheduler) and classify each as Verified (known signed publisher), Unknown (unsigned or unfamiliar path), or Suspicious (running from Temp, AppData, or with obfuscated names). Use when a client reports slow startup, unexpected programs loading, or after malware removal. Unknown and Suspicious entries should be reviewed with the client — confirm the publisher before disabling.',
                         inputSchema: {
                             type: 'object',
                             properties: {},
@@ -155,7 +161,7 @@ class WindowsDiagnosticsServer {
                     },
                     {
                         name: 'scan_security_risks',
-                        description: 'Scan the registry for potential security risks',
+                        description: 'Inspect registry Run keys, browser helper objects, shell extensions, and service entries for patterns associated with malware, adware, and unauthorized persistence. Use when a client reports browser redirects, unexpected popups, slow boot, or suspected infection. Output lists each finding with severity (Critical/High/Medium) and recommended action. This is a fast registry heuristic scan — not a substitute for a full antivirus scan, but requires no additional software and can confirm or rule out common persistence mechanisms.',
                         inputSchema: {
                             type: 'object',
                             properties: {},
@@ -482,6 +488,98 @@ class WindowsDiagnosticsServer {
                         },
                     },
                     {
+                        name: 'get_hardware_summary',
+                        description: 'SESSION OPENER — call this first on any remote support session to establish baseline context. Returns CPU model/cores/speed, total and available RAM (with usage %), all fixed drive letters with sizes and free space, OS version, build number, make/model, and last boot time. Use before running any diagnostic tool so you understand the machine you are working on. Also useful for quoting upgrade options (RAM, storage) or verifying minimum specs for software. No admin rights required. HOW: RAM above 85% usage on a machine with 8GB or less — recommend upgrade or identify the consuming process with list_processes. C: drive below 10GB free will cause performance issues and Windows Update failures — flag immediately. Last boot over 30 days ago suggests the machine has not been patching — note it. Make/model and OS build help identify whether the machine is capable of running current software or is approaching end of support.',
+                        inputSchema: {
+                            type: 'object',
+                            properties: {
+                                includeSerialNumbers: {
+                                    type: 'boolean',
+                                    description: 'Include system serial number and drive serial numbers (useful for warranty lookup or asset tracking)',
+                                    default: false,
+                                },
+                            },
+                        },
+                    },
+                    {
+                        name: 'get_disk_health',
+                        description: 'Query physical disk SMART health and operational status using Get-PhysicalDisk (with 30-second timeout to handle unresponsive drives). Returns drive model, media type (SSD/HDD/NVMe), SMART HealthStatus (Healthy / Warning / Unhealthy), operational status, size, and bus type. Use as a first check whenever a client reports slow performance, random freezes, file errors, or the PC is over 3 years old. A Warning or Unhealthy result means: advise client to back up immediately and plan drive replacement — do not delay. Optionally includes volume/partition layout with free space per drive letter.',
+                        inputSchema: {
+                            type: 'object',
+                            properties: {
+                                includeParts: {
+                                    type: 'boolean',
+                                    description: 'Include volume/partition layout (drive letters, file system, sizes, free space) for each physical disk',
+                                    default: false,
+                                },
+                            },
+                        },
+                    },
+                    {
+                        name: 'get_network_status',
+                        description: 'Check basic network connectivity and configuration: active adapter IP/gateway/DNS/MAC, default gateway ping (3 packets), internet reachability ping, and DNS resolution test. Use when a client reports "no internet", "can\'t reach the server", or slow connection. Output includes a plain-English diagnosis that maps to the most likely fault: no adapter = physical connection issue; adapter found but no gateway ping = cable/WiFi fault; gateway OK but no internet = router/modem/ISP issue; internet OK but DNS fails = DNS server problem. Does not require admin rights. If any fault is identified, call get_network_diagnostics next to locate the exact break point in the stack.',
+                        inputSchema: {
+                            type: 'object',
+                            properties: {
+                                pingTarget: {
+                                    type: 'string',
+                                    description: 'IP or hostname to ping for internet reachability test (default: 8.8.8.8)',
+                                    default: '8.8.8.8',
+                                },
+                                dnsTestHost: {
+                                    type: 'string',
+                                    description: 'Hostname to resolve for DNS test (default: google.com)',
+                                    default: 'google.com',
+                                },
+                                includeAllAdapters: {
+                                    type: 'boolean',
+                                    description: 'Include disconnected and virtual adapters, not just active ones',
+                                    default: false,
+                                },
+                            },
+                        },
+                    },
+                    {
+                        name: 'get_network_diagnostics',
+                        description: 'WHEN: Call after get_network_status has confirmed a problem exists and you need to locate where in the stack the fault is. Use for active fault-finding — not routine checks.\n\nWHAT: Returns structured raw data on six layers:\n(1) All adapters — type (WiFi/Ethernet), IP, MAC, gateway, DNS servers, link speed, bytes sent/received, error counts, drop counts. WiFi adapters also include SSID, BSSID, signal strength %, authentication type, radio type, and channel.\n(2) DNS probes — latency and success for google.com, github.com, and a direct query through the configured DNS server.\n(3) Traceroute to 8.8.8.8 — first 8 hops with hop IP and per-hop ping latency.\n(4) Active TCP connections — ESTABLISHED only, top 20, with process name and PID.\n(5) SMB status — whether File and Printer Sharing service is running, all mapped drives with UNC paths and connection status.\n(6) Windows Firewall — profile states (Domain/Private/Public) with inbound/outbound defaults, and up to 20 firewall block events from the last hour (requires admin + Security audit policy).\n\nHOW: Adapter error/discard counts above zero indicate a bad cable or failing NIC. WiFi signal below 40% is unreliable; below 70% will cause intermittent drops. DNS probe latency above 200ms from the configured server suggests a slow or overloaded DNS — recommend switching to 8.8.8.8. Traceroute: a hop showing no-reply (*) in the middle of an otherwise complete route is a router blocking ICMP — not a fault. A hop showing no-reply where all subsequent hops also fail is the actual break point. Mapped drives with Status != OK need reconnection; missing UNC paths mean the file server is unreachable.\n\nCAVEATS: Traceroute runs in a background job with a 45-second timeout — on badly broken networks it may time out. Firewall block log requires admin rights and Security audit policy (Event ID 5157) to be enabled; most small business PCs will return Access Denied for this section. Byte counters are cumulative since last adapter reset — use for trend comparison across sessions only.',
+                        inputSchema: {
+                            type: 'object',
+                            properties: {},
+                        },
+                    },
+                    {
+                        name: 'get_windows_updates',
+                        description: 'Retrieve recent Windows Update install history (KB number, description, install date) and check for failed updates and pending reboot. Use when a client reports "it started doing this after an update", to verify a PC is being patched, or to confirm whether a known security patch is installed. Failed updates are significant — they leave the PC unpatched and can indicate a deeper Windows problem. A pending reboot means software installs will likely fail; advise client to restart before you continue. Uses Get-HotFix (no admin required) plus Windows Update COM history (best-effort).',
+                        inputSchema: {
+                            type: 'object',
+                            properties: {
+                                lastN: {
+                                    type: 'number',
+                                    description: 'Number of most recent updates to return (default: 10)',
+                                    default: 10,
+                                },
+                                checkPending: {
+                                    type: 'boolean',
+                                    description: 'Check registry for pending reboot due to Windows Update (default: true)',
+                                    default: true,
+                                },
+                                includeDriverUpdates: {
+                                    type: 'boolean',
+                                    description: 'Include driver updates in the failed updates list (default: false — reduces noise)',
+                                    default: false,
+                                },
+                            },
+                        },
+                    },
+                    {
+                        name: 'get_pending_reboot',
+                        description: 'Check all standard Windows registry locations that signal a reboot is required: CBS (component updates), Windows Update, PendingFileRenameOperations (software install/uninstall), UpdateExeVolatile, and SCCM/ConfigMgr. Use before installing software, applying patches, or making configuration changes — a pending reboot causes silent installer failures and system instability. Returns true/false with a plain-English explanation of each trigger so you can communicate clearly to the client why a restart is needed. Does not require admin rights.',
+                        inputSchema: {
+                            type: 'object',
+                            properties: {},
+                        },
+                    },
+                    {
                         name: 'wmi_query',
                         description: 'Securely query WMI (Windows Management Instrumentation) with comprehensive security controls. Only allows read-only operations on approved WMI classes for system information gathering.',
                         inputSchema: {
@@ -561,6 +659,18 @@ class WindowsDiagnosticsServer {
                         return await driverScanner.scanDrivers(args);
                     case 'wmi_query':
                         return await wmiQuery.wmiQuery(args);
+                    case 'get_hardware_summary':
+                        return await getHardwareSummary(args);
+                    case 'get_disk_health':
+                        return await getDiskHealth(args);
+                    case 'get_network_status':
+                        return await getNetworkStatus(args);
+                    case 'get_windows_updates':
+                        return await getWindowsUpdates(args);
+                    case 'get_pending_reboot':
+                        return await getPendingReboot();
+                    case 'get_network_diagnostics':
+                        return await getNetworkDiagnostics();
                     default:
                         throw new Error(`Unknown tool: ${name}`);
                 }

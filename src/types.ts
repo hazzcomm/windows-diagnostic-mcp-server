@@ -805,3 +805,266 @@ export interface WmiQueryOutput {
   Warnings: string[];
   ExecutionTime: number;
 }
+
+// ---------------------------------------------------------------------------
+// Hardware Summary
+// ---------------------------------------------------------------------------
+export interface HardwareSummaryParams {
+  includeSerialNumbers?: boolean;
+}
+
+export interface HardwareSummaryDisk {
+  DriveLetter:  string;
+  Label:        string;
+  TotalGB:      number;
+  FreeGB:       number;
+  UsedGB:       number;
+  UsagePercent: number;
+}
+
+export interface HardwareSummaryOutput {
+  ComputerName:  string;
+  Make?:         string;
+  Model?:        string;
+  SerialNumber?: string;
+  CPU: {
+    Name:              string;
+    Cores:             number;
+    LogicalProcessors: number;
+    MaxClockSpeedMHz:  number;
+  };
+  RAM: {
+    TotalGB:      number;
+    AvailableGB:  number;
+    UsedGB:       number;
+    UsagePercent: number;
+    Modules?:     number;
+    SpeedMHz?:    number;
+  };
+  OS: {
+    Caption:      string;
+    Version:      string;
+    BuildNumber:  string;
+    Architecture: string;
+  };
+  LastBootTime: string;
+  Disks:        HardwareSummaryDisk[];
+  Errors:       string[];
+}
+
+// ---------------------------------------------------------------------------
+// Disk Health
+// ---------------------------------------------------------------------------
+export interface DiskHealthParams {
+  includeParts?: boolean;
+}
+
+export interface PhysicalDiskInfo {
+  FriendlyName:      string;
+  SerialNumber?:     string;
+  MediaType:         string;
+  OperationalStatus: string;
+  HealthStatus:      string;
+  SizeGB:            number;
+  BusType:           string;
+}
+
+export interface VolumeInfo {
+  DriveLetter:  string;
+  FileSystem:   string;
+  Label:        string;
+  SizeGB:       number;
+  FreeGB:       number;
+  HealthStatus: string;
+  DriveType:    string;
+}
+
+export interface DiskHealthOutput {
+  PhysicalDisks: PhysicalDiskInfo[];
+  Volumes:       VolumeInfo[];
+  HealthSummary: {
+    TotalDisks:     number;
+    HealthyDisks:   number;
+    WarningDisks:   number;
+    UnhealthyDisks: number;
+    ActionRequired: boolean;
+  };
+  Errors: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Network Status
+// ---------------------------------------------------------------------------
+export interface NetworkStatusParams {
+  pingTarget?:          string;
+  dnsTestHost?:         string;
+  includeAllAdapters?:  boolean;
+}
+
+export interface NetworkAdapterStatus {
+  Name:           string;
+  Description:    string;
+  Status:         string;
+  MacAddress:     string;
+  LinkSpeedMbps:  number;
+  IPv4Address:    string | null;
+  DefaultGateway: string | null;
+  DNSServers:     string[];
+}
+
+export interface NetworkStatusOutput {
+  Adapters:          NetworkAdapterStatus[];
+  GatewayPingMs:     number | null;
+  GatewayReachable:  boolean;
+  InternetPingMs:    number | null;
+  InternetReachable: boolean;
+  DnsResolution: {
+    Host:     string;
+    Resolved: boolean;
+    IP:       string | null;
+    Error:    string | null;
+  };
+  Errors:  string[];
+}
+
+// ---------------------------------------------------------------------------
+// Windows Updates
+// ---------------------------------------------------------------------------
+export interface WindowsUpdatesParams {
+  lastN?:               number;
+  checkPending?:        boolean;
+  includeDriverUpdates?: boolean;
+}
+
+export interface InstalledUpdate {
+  HotFixID:    string;
+  Description: string;
+  InstalledOn: string;
+  InstalledBy: string;
+}
+
+export interface FailedUpdate {
+  Title:      string;
+  Date:       string;
+  ResultCode: number;
+}
+
+export interface WindowsUpdatesOutput {
+  InstalledUpdates:    InstalledUpdate[];
+  FailedUpdates:       FailedUpdate[];
+  PendingReboot:       boolean;
+  PendingRebootReason: string;
+  Errors:              string[];
+}
+
+// ---------------------------------------------------------------------------
+// Pending Reboot
+// ---------------------------------------------------------------------------
+export interface PendingRebootOutput {
+  PendingReboot: boolean;
+  Triggers:      string[];
+  Errors:        string[];
+}
+
+// ---------------------------------------------------------------------------
+// Network Diagnostics (deep)
+// ---------------------------------------------------------------------------
+export interface NetworkDiagAdapter {
+  Name:           string;
+  Description:    string;
+  Type:           'WiFi' | 'Ethernet';
+  Status:         string;
+  MacAddress:     string;
+  LinkSpeedMbps:  number;
+  IPv4Address:    string | null;
+  PrefixLength:   number | null;
+  DefaultGateway: string | null;
+  DNSServers:     string[];
+  BytesSent:      number | null;
+  BytesReceived:  number | null;
+  InErrors:       number | null;
+  OutErrors:      number | null;
+  InDiscards:     number | null;
+  WiFi: {
+    SSID:           string | null;
+    BSSID:          string | null;
+    SignalPercent:  number | null;
+    Authentication: string | null;
+    RadioType:      string | null;
+    Channel:        number | null;
+  } | null;
+}
+
+export interface NetworkDiagDnsProbe {
+  Host:          string;
+  Resolved:      boolean;
+  IP:            string | null;
+  LatencyMs:     number | null;
+  RecordType:    string | null;
+  Error:         string | null;
+  IsServerProbe: boolean;
+}
+
+export interface NetworkDiagHop {
+  Hop:       number;
+  IP:        string | null;
+  LatencyMs: number | null;
+  Reachable: boolean;
+}
+
+export interface NetworkDiagConnection {
+  LocalPort:   number;
+  RemoteIP:    string;
+  RemotePort:  number;
+  State:       string;
+  ProcessName: string | null;
+  ProcessId:   number;
+}
+
+export interface NetworkDiagMappedDrive {
+  DriveLetter:    string;
+  UNCPath:        string;
+  Status:         string;
+  SessionPresent: boolean;
+}
+
+export interface NetworkDiagFirewallProfile {
+  Name:                  string;
+  Enabled:               boolean;
+  DefaultInboundAction:  string;
+  DefaultOutboundAction: string;
+  LogFileName:           string;
+  LogMaxSizeKilobytes:   number;
+  LogBlocked:            boolean;
+}
+
+export interface NetworkDiagFirewallBlock {
+  TimeCreated: string;
+  SourceIP:    string | null;
+  DestIP:      string | null;
+  SourcePort:  string | null;
+  DestPort:    string | null;
+  Protocol:    string | null;
+}
+
+export interface NetworkDiagnosticsOutput {
+  Adapters:    NetworkDiagAdapter[];
+  DnsProbes:   NetworkDiagDnsProbe[];
+  Traceroute: {
+    Target:    string;
+    Hops:      NetworkDiagHop[];
+    Completed: boolean;
+    TimedOut:  boolean;
+  };
+  Connections: NetworkDiagConnection[];
+  SmbStatus: {
+    FilePrinterSharingRunning: boolean;
+    MappedDrives:              NetworkDiagMappedDrive[];
+  };
+  Firewall: {
+    Profiles:      NetworkDiagFirewallProfile[];
+    RecentBlocks:  NetworkDiagFirewallBlock[];
+    BlockLogError: string | null;
+  };
+  Errors: string[];
+}

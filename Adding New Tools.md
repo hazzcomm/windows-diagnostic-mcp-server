@@ -22,6 +22,7 @@ Scripts do the actual Windows work and must return a single JSON object on stdou
     - Always JSON: `$Results | ConvertTo-Json -Depth 10`
     - Or gated by switch: `if ($JsonOutput) { $Results | ConvertTo-Json -Depth 10 } else { <human-readable output> }`
   - Do not write other content to stdout when emitting JSON. If you want debug output, prefer `Write-Error` or add fields to `$Results` like `Errors`, `Warnings`, or `DebugInfo`.
+  - **⚠️ CRITICAL: Never use `Write-Host` in a script that emits JSON.** `Write-Host` writes directly to the console output stream (stdout in some PS hosts), which will corrupt the JSON that `runPowerShellScript` tries to parse and cause a `Failed to parse JSON output` error. Use `Write-Error` for diagnostic messages (goes to stderr, ignored by the runner) or store them in `$Results.DebugInfo`.
 - **Error handling**: wrap potentially failing operations with `try/catch` and add messages to `$Results.Errors` rather than throwing.
 - **Doc comments**: include `.SYNOPSIS` / `.DESCRIPTION` at the top.
 
