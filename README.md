@@ -1,82 +1,104 @@
 # Windows Diagnostics MCP Server
 
-A Model Context Protocol (MCP) server that provides comprehensive Windows system diagnostic capabilities to AI agents. This server allows agents to access Windows event logs, crash information, system uptime, stability analysis, and Windows registry diagnostics.
-
-## Features
-
-### System Diagnostics
-- **System Diagnostics**: Comprehensive analysis of Windows events, crashes, and system health
-- **BSOD Detection**: Identifies Blue Screen of Death events and critical system errors
-- **Shutdown Analysis**: Tracks expected and unexpected system shutdowns
-- **Application Crash Monitoring**: Monitors application crashes and failures
-- **System Stability Scoring**: Provides stability analysis with actionable recommendations
-- **Uptime Tracking**: Reports system uptime and boot information
-
-### Registry Diagnostics
-- **Registry Search**: Search the Windows registry by keyword
-- **Startup Program Analysis**: Analyze startup programs for suspicious entries
-- **System Component Scanning**: Scan services, drivers, and uninstall entries for issues
-- **Orphaned Entry Detection**: Find orphaned registry entries pointing to non-existent files
-- **Registry Health Assessment**: Overall registry health evaluation
-- **Security Risk Scanning**: Scan for potential security risks in the registry
+A Model Context Protocol (MCP) server that gives AI agents comprehensive Windows diagnostic capabilities for remote support, system analysis, and troubleshooting. Agents can interrogate event logs, crash data, hardware, disk health, network stack, Windows Update history, and the registry — without TeamViewer or manual log review.
 
 ![screenshot of MCP use in Claude Desktop](<Windows Diagnostic MCP in Claude Desktop.png>)
+
+---
+
+## Tools
+
+### Remote Support Tools
+
+These tools are designed to be called in sequence at the start of a remote support session. Each returns structured raw data; all interpretation logic lives in the tool description so the AI agent can reason about it correctly.
+
+| Tool | Purpose | Admin? |
+|------|---------|--------|
+| `get_hardware_summary` | **Session opener.** CPU, RAM, disk usage, OS version, make/model, last boot time. Call this first. | No |
+| `get_disk_health` | Physical drive SMART health via `Get-PhysicalDisk` + WMI fallback. 30s background job timeout. | No |
+| `get_network_status` | Quick connectivity triage — adapter, gateway ping, internet ping, DNS resolution. | No |
+| `get_network_diagnostics` | Deep fault-finding: adapters/WiFi signal/auth, DNS latency probes, traceroute (8 hops), active TCP connections, SMB/mapped drives, firewall profiles + recent blocks. | Partial* |
+| `get_windows_updates` | Last 20 installed patches, failed updates (WU COM session), pending reboot flag. | No |
+| `get_pending_reboot` | Checks all 5 standard reboot-pending registry keys (CBS, WU, PFRO, UpdateExeVolatile, SCCM). | No |
+
+*Firewall block log (Event ID 5157) requires admin; all other network diagnostics run as standard user.
+
+**Suggested session sequence:**
+```
+get_hardware_summary → get_pending_reboot → get_disk_health →
+get_windows_updates → get_network_status → get_network_diagnostics (if network issue)
+```
+
+### System Diagnostic Tools
+
+| Tool | Purpose |
+|------|---------|
+| `get_system_diagnostics` | Comprehensive event log report — crashes, BSODs, shutdowns, application errors. |
+| `get_shutdown_events` | Shutdown and reboot events from the System log. |
+| `get_bsod_events` | Blue Screen of Death events (Kernel-Power 41, BugCheck 1001). |
+| `get_system_uptime` | Current uptime and last boot time. |
+| `analyze_system_stability` | Stability scoring with actionable recommendations based on event history. |
+
+### Registry Diagnostic Tools
+
+| Tool | Purpose |
+|------|---------|
+| `search_registry` | Search the registry by keyword. |
+| `analyze_startup_programs` | Audit startup entries for suspicious or orphaned items. |
+| `scan_system_components` | Scan services, drivers, and uninstall entries for issues. |
+| `find_orphaned_entries` | Find registry entries pointing to non-existent files. |
+| `get_registry_health` | Overall registry health assessment. |
+| `scan_security_risks` | Scan registry for potential security risks. |
+
+---
+
+## Standalone Collector (for remote clients)
+
+If you need diagnostics from a client machine that doesn't have the MCP server installed, use the standalone collector. The client runs one file and emails you the result.
+
+**`collect-diagnostics.bat`** — double-click launcher (handles execution policy automatically)
+**`collect-diagnostics.ps1`** — the collector script (do not run directly on non-technical machines)
+
+**Workflow:**
+1. Send the client both files (zip them together)
+2. Client double-clicks `collect-diagnostics.bat`
+3. A window runs for ~60 seconds showing progress
+4. A JSON report file appears on their Desktop: `diag-PCNAME-YYYYMMDD-HHMM.json`
+5. Client emails the file to you
+6. Drop the file contents into Claude: *"Here's the diagnostic from [client] — what's wrong?"*
+
+The collector runs all six remote support diagnostics and combines them into a single JSON blob. Nothing is uploaded — the file stays on the client's machine until they send it.
+
+---
 
 ## Installation
 
 ### Prerequisites
-- Windows 10/11 or Windows Server
-- Node.js 18+ 
+
+- Windows 10/11 or Windows Server 2016+
+- Node.js 18+
 - PowerShell 5.1+ (built into Windows)
-- Administrator privileges (recommended for full functionality)
-- PowerShell execution policy configured to allow script execution
+- Administrator privileges recommended for full event log and firewall log access
 
-### Setup Steps
+### Setup
 
-1. **Clone or download the files**:
-   ```bash
-   mkdir windows-diagnostics-mcp
-   cd windows-diagnostics-mcp
-   ```
+```bash
+git clone https://github.com/jackalterman/windows-diagnostic-mcp-server.git
+cd windows-diagnostic-mcp-server
+npm install
+npm run build
+```
 
-2. **Save the TypeScript server code** as `src/index.ts`
+### Configure Claude Desktop
 
-3. **Create package.json** with the provided configuration
-
-4. **Create tsconfig.json** with the provided TypeScript configuration
-
-5. **Install dependencies**:
-   ```bash
-   npm install
-   ```
-
-6. **Configure PowerShell execution policy** (if not already set):
-   ```powershell
-   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-   ```
-   
-   Or for system-wide access (requires Administrator):
-   ```powershell
-   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope LocalMachine
-   ```
-
-7. **Build the server**:
-   ```bash
-   npm run build
-   ```
-
-## Configuration
-
-### For Claude Desktop
-
-Add this to your Claude Desktop configuration file (`%APPDATA%\Claude\claude_desktop_config.json`):
+Add to `%APPDATA%\Claude\claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
     "windows-diagnostics": {
       "command": "node",
-      "args": ["C:\\path\\to\\your\\windows-diagnostics-mcp\\build\\index.js"],
+      "args": ["C:\\path\\to\\windows-diagnostic-mcp-server\\build\\index.js"],
       "env": {
         "NODE_ENV": "production"
       }
@@ -85,303 +107,70 @@ Add this to your Claude Desktop configuration file (`%APPDATA%\Claude\claude_des
 }
 ```
 
-**Important**: For full functionality, run Claude Desktop as Administrator to ensure proper access to event logs and registry.
+Run Claude Desktop as Administrator for full access to Security event log (firewall blocks) and some registry keys.
 
-### For Other MCP Clients
+### PowerShell Execution Policy
 
-The server can be started with:
-```bash
-node build/index.js
-```
+If scripts are blocked, set the execution policy:
 
-## Available Tools
-
-The MCP server provides the following tools that agents can use:
-
-### System Diagnostic Tools
-
-#### 1. `get_system_diagnostics`
-Comprehensive system diagnostic report including all event types.
-
-**Parameters:**
-- `daysBack` (number, default: 7): Days to look back for events
-- `detailed` (boolean, default: false): Include detailed event information
-
-#### 2. `get_shutdown_events`
-Get shutdown and reboot events only.
-
-**Parameters:**
-- `daysBack` (number, default: 7): Days to look back for events
-
-#### 3. `get_bsod_events`
-Get Blue Screen of Death (BSOD) events.
-
-**Parameters:**
-- `daysBack` (number, default: 7): Days to look back for events
-
-#### 4. `get_system_uptime`
-Get current system uptime and boot information.
-
-**Parameters:** None
-
-#### 5. `analyze_system_stability`
-Analyze system stability and provide recommendations.
-
-**Parameters:**
-- `daysBack` (number, default: 30): Days to analyze for stability assessment
-
-### Registry Diagnostic Tools
-
-#### 6. `search_registry`
-Search the Windows registry by keyword.
-
-**Parameters:**
-- `searchTerm` (string, required): Keyword to search for in the registry
-- `maxResults` (number, default: 50): Maximum number of results to return
-
-#### 7. `analyze_startup_programs`
-Analyze startup programs for suspicious entries.
-
-**Parameters:** None
-
-#### 8. `scan_system_components`
-Scan system components like services, drivers, and uninstall entries for issues.
-
-**Parameters:** None
-
-#### 9. `find_orphaned_entries`
-Find orphaned registry entries pointing to non-existent files.
-
-**Parameters:** None
-
-#### 10. `get_registry_health`
-Get an overall registry health assessment.
-
-**Parameters:** None
-
-#### 11. `scan_security_risks`
-Scan the registry for potential security risks.
-
-**Parameters:** None
-
-## Usage Examples
-
-Once configured with an MCP-compatible client, agents can use commands like:
-
-### System Diagnostics
-- "Check my system for any crashes in the last week"
-- "Analyze my Windows system stability"
-- "Show me recent BSOD events"
-- "What's my current system uptime?"
-- "Give me a comprehensive diagnostic report"
-
-### Registry Diagnostics
-- "Search the registry for entries related to 'Adobe'"
-- "Analyze my startup programs for suspicious entries"
-- "Check for orphaned registry entries"
-- "Scan my registry for security risks"
-- "Give me an overall registry health assessment"
-- "Scan system components for issues"
-
-## Security Considerations
-
-- **Administrator Rights**: Run with administrator privileges for complete event log and registry access
-- **PowerShell Execution**: The server executes PowerShell scripts to gather system information
-- **Registry Access**: Registry operations require appropriate permissions and can potentially impact system stability
-- **Local Only**: This server only accesses local system information, no network requests
-- **Event Log Access**: Requires appropriate permissions to read Windows Event Logs
-- **Execution Policy**: PowerShell execution policy must allow script execution
-
-## Troubleshooting
-
-### Common Issues
-
-1. **PowerShell Execution Policy Error**:
-   ```
-   cannot be loaded because running scripts is disabled on this system
-   ```
-   **Solution**: Configure PowerShell execution policy:
-   ```powershell
-   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-   ```
-
-2. **Access Denied Errors**:
-   - Run the MCP client (e.g., Claude Desktop) as Administrator
-   - Some event logs and registry keys require elevated privileges
-   - Check user account permissions
-
-3. **Registry Access Errors**:
-   - Ensure proper permissions for registry access
-   - Some registry keys require SYSTEM-level access
-   - Run as Administrator for full registry access
-
-4. **JSON Parse Errors**:
-   - Check that PowerShell is outputting valid JSON
-   - Verify no additional output is being written to stdout
-   - Check for PowerShell version compatibility
-
-5. **No Events Found**:
-   - Normal if system has been stable
-   - Try increasing the `daysBack` parameter
-   - Check if Event Log service is running
-
-6. **Script Execution Blocked**:
-   - Verify PowerShell execution policy settings
-   - Check for antivirus software blocking script execution
-   - Ensure PowerShell modules are not corrupted
-
-### Debugging
-
-Enable debug logging by setting environment variable:
-```bash
-set DEBUG=mcp:*
-node build/index.js
-```
-
-### PowerShell Execution Policy Details
-
-The server requires PowerShell scripts to execute. Common execution policies:
-
-- **Restricted**: No scripts allowed (default on some systems)
-- **RemoteSigned**: Local scripts allowed, downloaded scripts must be signed
-- **Unrestricted**: All scripts allowed (not recommended)
-
-Check current policy:
-```powershell
-Get-ExecutionPolicy
-```
-
-Recommended setting for this server:
 ```powershell
 Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 ```
 
-## Event Types Monitored
+---
 
-The server monitors these Windows Event Log entries:
+## Real-World Validation
 
-### System Events
-- **1074**: System shutdown initiated by user/application
-- **1076**: System shutdown reason recorded
-- **6005**: Event Log service started (boot)
-- **6006**: Event Log service stopped (shutdown)
-- **6008**: Unexpected shutdown detected
-- **6009**: System started
-- **6013**: System uptime reported
+On first test run, the tools diagnosed a live **STOP 0x50 PAGE_FAULT_IN_NONPAGED_AREA** BSOD on a Surface Pro 7+. The sequence `get_hardware_summary` → `get_pending_reboot` → `get_disk_health` → `get_windows_updates` followed by event log queries for IDs 41/1001/6008/1000 identified the root cause — `BluetoothMouseThemeNotification.exe` crashing in a user-mode loop and destabilising the kernel driver — in a single pass, without TeamViewer or manual log review.
 
-### Critical Events
-- **41**: Kernel-Power critical error (unexpected shutdown)
-- **1001**: Windows Error Reporting BSOD
-- **1003**: System crash dump created
+---
 
-### Application Events
-- **1000**: Application error/crash
-- **1001**: Application hang
-- **1002**: Application recovery
+## Troubleshooting
 
-### Hardware/Driver Events
-- **219**: Driver loading issues
-- **7026**: Service start failures
-- **7000**: Service start failures
-- **7009**: Service timeouts
-- **7031**: Service crashes
+**Scripts blocked by execution policy:**
+```
+File cannot be loaded. The file is not digitally signed.
+```
+Run with `-ExecutionPolicy Bypass` or set `RemoteSigned` for the current user. The `.bat` launcher handles this automatically.
 
-## Registry Areas Analyzed
+**Access denied on event logs:**
+Run Claude Desktop as Administrator. Security log (Event ID 5157) and some System log entries require elevation. The tools handle this gracefully — `BlockLogError` will contain the denial message rather than crashing.
 
-The registry diagnostic tools examine:
+**JSON parse errors:**
+Never use `Write-Host` in scripts that emit JSON — it writes to stdout and corrupts the output. Use `Write-Error` for diagnostics (goes to stderr) or append to `$Results.Errors`. See `Adding New Tools.md` for details.
 
-### Startup Locations
-- `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`
-- `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`
-- `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`
-- Startup folder entries
+**`Get-PhysicalDisk` hangs:**
+The disk health tool runs `Get-PhysicalDisk` inside a background job with a 30-second timeout. On virtual machines or machines with unresponsive drives it will fall back to WMI (`Win32_DiskDrive`) automatically.
 
-### System Components
-- Installed services
-- Device drivers
-- Uninstall entries
-- System file associations
+**Traceroute times out:**
+`get_network_diagnostics` runs the traceroute in a background job with a 45-second timeout. `Traceroute.TimedOut` will be `true` in the output; all other network data is still returned.
 
-### Security-Relevant Keys
-- Security policies
-- User account settings
-- Network configurations
-- Browser settings
-
-## Output Format
-
-The server provides structured information including:
-
-- **Event timestamps** in ISO format
-- **Event descriptions** in plain English
-- **Stability scoring** (0-100 scale)
-- **Actionable recommendations**
-- **System uptime statistics**
-- **Memory dump information**
-- **Hardware error summaries**
-- **Registry key paths and values**
-- **Security risk assessments**
-- **File existence validation**
+---
 
 ## Development
 
-To modify or extend the server:
+```bash
+npm run build    # compile TypeScript + copy PS1 files to build/
+```
 
-1. **Edit source**: Modify `src/index.ts`
-2. **Rebuild**: Run `npm run build`
-3. **Test**: Use MCP inspector or compatible client
-4. **Add tools**: Follow the MCP SDK patterns for new diagnostic functions
+See `Adding New Tools.md` for the full guide on adding new diagnostic tools, including PowerShell script patterns, background job usage, the structured-data principle, and tool description guidelines.
 
-### Adding New Diagnostic Features
+See `CONTRIBUTING.md` for contribution policy including AI-assisted development disclosure.
 
-To add new diagnostic capabilities:
-
-1. Extend the PowerShell script with additional event log queries or registry operations
-2. Add new tool definitions in the `ListToolsRequestSchema` handler
-3. Implement corresponding handler methods
-4. Update the documentation
-5. Test with appropriate permissions
-
-### PowerShell Script Guidelines
-
-When adding new PowerShell functionality:
-
-- Use `ConvertTo-Json` for structured output
-- Handle errors gracefully with try-catch blocks
-- Test with different execution policies
-- Validate registry key existence before access
-- Use appropriate PowerShell cmdlets for registry operations
-
-## License
-
-MIT License - see LICENSE file for details.
-
-## Contributing
-
-Contributions welcome! Please:
-
-1. Follow TypeScript best practices
-2. Test with Windows 10/11
-3. Document new features
-4. Ensure PowerShell compatibility
-5. Test registry operations carefully
-6. Include proper error handling
+---
 
 ## Changelog
 
+### v2.1.0 — Remote Support Tools
+- Added `get_hardware_summary`, `get_disk_health`, `get_network_status`, `get_network_diagnostics`, `get_windows_updates`, `get_pending_reboot`
+- Added standalone `collect-diagnostics.ps1` / `collect-diagnostics.bat` for diagnosing machines without the MCP server installed
+- Improved descriptions on `get_system_diagnostics`, `analyze_system_stability`, `scan_security_risks`, `analyze_startup_programs` — WHEN/WHAT/HOW/CAVEATS pattern
+- PowerShell robustness: `-ErrorAction` discipline, 30s/45s background job timeouts, WMI fallbacks, `Write-Host` warning in docs
+- Added `CONTRIBUTING.md`
+
 ### v2.0.0
 - Added comprehensive registry diagnostic tools
-- Registry search functionality
-- Startup program analysis
-- System component scanning
-- Orphaned entry detection
-- Registry health assessment
-- Security risk scanning
-- Enhanced PowerShell execution policy documentation
+- Registry search, startup analysis, component scanning, orphaned entry detection, health assessment, security risk scanning
 
 ### v1.0.0
-- Initial release
-- Basic diagnostic capabilities
-- MCP integration
-- Stability analysis
-- PowerShell backend
+- Initial release: event log diagnostics, BSOD detection, stability scoring, MCP integration
